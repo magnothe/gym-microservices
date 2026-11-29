@@ -4,9 +4,16 @@ import { useSyncExternalStore } from 'react'
 // Para integrar os serviços das outras equipes, basta adicionar aqui
 // e criar a rota correspondente no gateway (vite.config.js / vercel.json / nginx).
 export const SERVICES = {
+  user: { name: 'User Service', base: '/api/user', lang: 'JavaScript · Node.js' },
+  payment: { name: 'Payment Service', base: '/api/payment', lang: 'JavaScript · Node.js' },
   enrollment: { name: 'Enrollment Service', base: '/api/enrollment', lang: 'Python · FastAPI' },
   attendance: { name: 'Attendance Service', base: '/api/attendance', lang: 'Python · FastAPI' },
+  workout: { name: 'Workout Service', base: '/api/workout', lang: 'Java · Spring Boot' },
+  exercise: { name: 'Exercise Service', base: '/api/exercise', lang: 'Java · Spring Boot' },
 }
+
+// Os serviços Java não têm /health: a verificação usa a listagem.
+const HEALTH_PATHS = { workout: '/workouts', exercise: '/exercises' }
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -42,6 +49,7 @@ export function useCommunicationLog() {
 
 function errorMessage(data, status) {
   const detail = data?.detail
+  if (typeof data === 'string' && data) return data
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
     return detail.map((d) => `${d.loc?.slice(1).join('.') || 'campo'}: ${d.msg}`).join('; ')
@@ -59,7 +67,7 @@ function parseUpstream(header) {
 }
 
 // ---------- Cliente HTTP ----------
-export async function request(service, method, path, body, { silent = false } = {}) {
+export async function request(service, method, path, body, { silent = false, idempotencyKey } = {}) {
   const url = SERVICES[service].base + path
   const started = performance.now()
   let response
@@ -68,14 +76,18 @@ export async function request(service, method, path, body, { silent = false } = 
   try {
     response = await fetch(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
     const text = await response.text()
     try {
       data = text ? JSON.parse(text) : null
     } catch {
-      data = null
+      // Os serviços Java devolvem erros em texto puro
+      data = response.ok ? null : text.slice(0, 300) || null
     }
   } catch (err) {
     if (!silent) {
@@ -95,6 +107,10 @@ export async function request(service, method, path, body, { silent = false } = 
       ms: Math.round(performance.now() - started),
       upstream: parseUpstream(response.headers.get('X-Upstream-Calls')),
     })
+  }
+
+  if (response.ok && ['user', 'payment'].includes(service) && data === null) {
+    throw new ApiError('O gateway retornou uma resposta inesperada.', response.status)
   }
 
   if (!response.ok) {
@@ -131,6 +147,28 @@ export const attendanceApi = {
   history: (id) => request('attendance', 'GET', `/students/${id}/history`),
 }
 
+export const userApi = {
+  create: (body) => request('user', 'POST', '/users', body),
+}
+
+export const paymentApi = {
+  create: (body, idempotencyKey) => request('payment', 'POST', '/payments', body, { idempotencyKey }),
+  find: (id) => request('payment', 'GET', '/payments/' + id),
+}
+
+export const exerciseApi = {
+  list: () => request('exercise', 'GET', '/exercises'),
+  create: (body) => request('exercise', 'POST', '/exercises', body),
+  remove: (id) => request('exercise', 'DELETE', `/exercises/${id}`),
+}
+
+export const workoutApi = {
+  list: (userId) => request('workout', 'GET', userId ? `/workouts?userId=${userId}` : '/workouts'),
+  detail: (id) => request('workout', 'GET', `/workouts/${id}`),
+  create: (body) => request('workout', 'POST', '/workouts', body),
+  remove: (id) => request('workout', 'DELETE', `/workouts/${id}`),
+}
+
 export function health(service) {
-  return request(service, 'GET', '/health', null, { silent: true })
+  return request(service, 'GET', HEALTH_PATHS[service] || '/health', null, { silent: true })
 }

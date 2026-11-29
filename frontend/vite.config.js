@@ -4,8 +4,12 @@ import react from '@vitejs/plugin-react'
 // Em desenvolvimento o proxy do Vite faz o papel do API Gateway:
 // /api/<servico>/... é encaminhado para o microsserviço correspondente.
 const routes = {
+  '/api/user': process.env.USER_URL || 'http://localhost:8003',
+  '/api/payment': process.env.PAYMENT_URL || 'http://localhost:8004',
   '/api/enrollment': process.env.ENROLLMENT_URL || 'http://localhost:8001',
   '/api/attendance': process.env.ATTENDANCE_URL || 'http://localhost:8002',
+  '/api/exercise': process.env.EXERCISE_URL || 'http://localhost:8081',
+  '/api/workout': process.env.WORKOUT_URL || 'http://localhost:8082',
 }
 
 const proxy = Object.fromEntries(
